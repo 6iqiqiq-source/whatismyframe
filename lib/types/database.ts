@@ -17,6 +17,7 @@ export type Database = {
           description?: string | null
           image_url: string
           thumbnail_url: string
+          blur_data_url?: string | null
           width?: number | null
           height?: number | null
           file_size?: number | null

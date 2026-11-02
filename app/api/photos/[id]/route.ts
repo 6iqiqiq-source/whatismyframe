@@ -61,7 +61,35 @@ export async function DELETE(
   if (thumbnailPath) pathsToDelete.push(thumbnailPath)
 
   if (pathsToDelete.length > 0) {
-    await supabase.storage.from(BUCKET_NAME).remove(pathsToDelete)
+    const { error: removeError } = await supabase.storage
+      .from(BUCKET_NAME)
+      .remove(pathsToDelete)
+
+    if (removeError) {
+      return NextResponse.json(
+        { error: `파일 삭제 실패: ${removeError.message}` },
+        { status: 500 }
+      )
+    }
+
+    // 권한이 없으면 remove는 오류 없이 지나가므로 파일이 실제로 지워졌는지 확인
+    const remaining = await Promise.all(
+      pathsToDelete.map(async (path) => {
+        const { data } = supabase.storage.from(BUCKET_NAME).getPublicUrl(path)
+        const res = await fetch(`${data.publicUrl}?check=${Date.now()}`, {
+          method: 'HEAD',
+          cache: 'no-store',
+        })
+        return res.ok
+      })
+    )
+
+    if (remaining.some(Boolean)) {
+      return NextResponse.json(
+        { error: '파일을 삭제하지 못했습니다. Storage 권한을 확인해 주세요.' },
+        { status: 500 }
+      )
+    }
   }
 
   // DB 레코드 삭제

@@ -8,7 +8,8 @@
     "start": "next start",
     "verify": "tsx scripts/verify-supabase.ts",
     "verify-storage": "tsx scripts/verify-storage.ts",
-    "list-buckets": "tsx scripts/list-buckets.ts"
+    "list-buckets": "tsx scripts/list-buckets.ts",
+    "test": "node --import tsx --test \"lib/**/*.test.ts\""
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

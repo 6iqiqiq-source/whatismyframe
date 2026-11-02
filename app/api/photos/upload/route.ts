@@ -1,21 +1,19 @@
 /**
- * 사진 업로드 API
+ * 사진 등록 API
  *
- * POST: 인증 → 검증 → 원본 업로드 → Sharp 썸네일 생성 → Storage → DB INSERT
+ * POST: 인증 → 임시 파일 조회 → Sharp 변환 → Storage → DB INSERT → 임시 파일 삭제
+ * 파일은 브라우저가 upload-url에서 받은 서명 URL로 먼저 올려둔다.
  */
 
 import { NextResponse } from 'next/server'
-import sharp from 'sharp'
 import { createClient } from '@/lib/supabase/server'
 import type { Photo } from '@/lib/types/photo'
-import {
-  generatePhotoFileName,
-  getThumbnailFileName,
-  isValidMimeType,
-  isValidFileSize,
-} from '@/lib/utils/image'
+import { isValidFileSize } from '@/lib/utils/image'
+import { processImage } from '@/lib/utils/process-image'
 
 const BUCKET_NAME = 'photos-bucket'
+const TEMP_PATH_PATTERN = /^uploads\/[0-9a-f-]{36}$/
+const IMMUTABLE_CACHE_SECONDS = '31536000'
 
 export async function POST(request: Request) {
   const supabase = await createClient()
@@ -29,69 +27,65 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: '인증이 필요합니다.' }, { status: 401 })
   }
 
+  const { path: tempPath } = (await request.json()) as { path: string }
+
+  if (typeof tempPath !== 'string' || !TEMP_PATH_PATTERN.test(tempPath)) {
+    return NextResponse.json(
+      { error: '잘못된 파일 경로입니다.' },
+      { status: 400 }
+    )
+  }
+
   try {
-    const formData = await request.formData()
-    const file = formData.get('file') as File | null
+    // 임시 파일 조회
+    const { data: tempUrl } = supabase.storage
+      .from(BUCKET_NAME)
+      .getPublicUrl(tempPath)
+    const tempFile = await fetch(tempUrl.publicUrl, { cache: 'no-store' })
 
-    if (!file) {
-      return NextResponse.json({ error: '파일이 필요합니다.' }, { status: 400 })
-    }
-
-    // 서버 측 검증
-    if (!isValidMimeType(file.type)) {
+    if (!tempFile.ok) {
       return NextResponse.json(
-        { error: '지원하지 않는 파일 형식입니다. (JPG, PNG, WEBP만 가능)' },
+        { error: '업로드된 파일을 찾을 수 없습니다.' },
         { status: 400 }
       )
     }
 
-    if (!isValidFileSize(file.size)) {
+    const buffer = Buffer.from(await tempFile.arrayBuffer())
+
+    if (!isValidFileSize(buffer.length)) {
       return NextResponse.json(
         { error: '파일 크기가 10MB를 초과합니다.' },
         { status: 400 }
       )
     }
 
-    // 파일 버퍼 변환
-    const buffer = Buffer.from(await file.arrayBuffer())
-
-    // Sharp로 이미지 메타데이터 추출
-    const metadata = await sharp(buffer).metadata()
-    const width = metadata.width ?? null
-    const height = metadata.height ?? null
-
-    // 파일명 생성
-    const fileName = generatePhotoFileName(file.name)
-    const originalPath = `originals/${fileName}`
-    const thumbnailPath = `thumbnails/${getThumbnailFileName(fileName)}`
-
-    // 원본 업로드
-    const { error: originalError } = await supabase.storage
-      .from(BUCKET_NAME)
-      .upload(originalPath, buffer, {
-        contentType: file.type,
-        upsert: false,
-      })
-
-    if (originalError) {
+    // 표시본 + 썸네일 + 블러 생성
+    let processed: Awaited<ReturnType<typeof processImage>>
+    try {
+      processed = await processImage(buffer)
+    } catch {
       return NextResponse.json(
-        { error: `원본 업로드 실패: ${originalError.message}` },
-        { status: 500 }
+        { error: '이미지를 변환할 수 없습니다. (JPG, PNG, WEBP만 가능)' },
+        { status: 400 }
       )
     }
 
-    // 썸네일 생성 (400px 너비, WebP)
-    let thumbnailBuffer: Buffer
-    try {
-      thumbnailBuffer = await sharp(buffer)
-        .resize(400, null, { withoutEnlargement: true })
-        .webp({ quality: 80 })
-        .toBuffer()
-    } catch {
-      // 썸네일 생성 실패 시 원본 롤백
-      await supabase.storage.from(BUCKET_NAME).remove([originalPath])
+    const fileId = crypto.randomUUID()
+    const displayPath = `display/${fileId}.webp`
+    const thumbnailPath = `thumbnails/${fileId}_thumb.webp`
+
+    // 표시본 업로드
+    const { error: displayError } = await supabase.storage
+      .from(BUCKET_NAME)
+      .upload(displayPath, processed.display, {
+        contentType: 'image/webp',
+        cacheControl: IMMUTABLE_CACHE_SECONDS,
+        upsert: false,
+      })
+
+    if (displayError) {
       return NextResponse.json(
-        { error: '썸네일 생성에 실패했습니다.' },
+        { error: `표시본 업로드 실패: ${displayError.message}` },
         { status: 500 }
       )
     }
@@ -99,14 +93,15 @@ export async function POST(request: Request) {
     // 썸네일 업로드
     const { error: thumbnailError } = await supabase.storage
       .from(BUCKET_NAME)
-      .upload(thumbnailPath, thumbnailBuffer, {
+      .upload(thumbnailPath, processed.thumbnail, {
         contentType: 'image/webp',
+        cacheControl: IMMUTABLE_CACHE_SECONDS,
         upsert: false,
       })
 
     if (thumbnailError) {
-      // 썸네일 업로드 실패 시 원본 롤백
-      await supabase.storage.from(BUCKET_NAME).remove([originalPath])
+      // 썸네일 업로드 실패 시 표시본 롤백
+      await supabase.storage.from(BUCKET_NAME).remove([displayPath])
       return NextResponse.json(
         { error: `썸네일 업로드 실패: ${thumbnailError.message}` },
         { status: 500 }
@@ -114,9 +109,9 @@ export async function POST(request: Request) {
     }
 
     // Public URL 생성 (동기)
-    const { data: originalUrl } = supabase.storage
+    const { data: displayUrl } = supabase.storage
       .from(BUCKET_NAME)
-      .getPublicUrl(originalPath)
+      .getPublicUrl(displayPath)
 
     const { data: thumbnailUrl } = supabase.storage
       .from(BUCKET_NAME)
@@ -136,11 +131,12 @@ export async function POST(request: Request) {
     const { data: photo, error: insertError } = await supabase
       .from('photos')
       .insert({
-        image_url: originalUrl.publicUrl,
+        image_url: displayUrl.publicUrl,
         thumbnail_url: thumbnailUrl.publicUrl,
-        width,
-        height,
-        file_size: file.size,
+        blur_data_url: processed.blurDataUrl,
+        width: processed.width,
+        height: processed.height,
+        file_size: processed.display.length,
         display_order: displayOrder,
       })
       .select()
@@ -150,7 +146,7 @@ export async function POST(request: Request) {
       // DB 실패 시 Storage 롤백
       await supabase.storage
         .from(BUCKET_NAME)
-        .remove([originalPath, thumbnailPath])
+        .remove([displayPath, thumbnailPath])
       return NextResponse.json(
         { error: `DB 저장 실패: ${insertError.message}` },
         { status: 500 }
@@ -164,5 +160,13 @@ export async function POST(request: Request) {
       { error: '서버 오류가 발생했습니다.' },
       { status: 500 }
     )
+  } finally {
+    // 성공/실패와 무관하게 임시 파일 정리
+    const { error: cleanupError } = await supabase.storage
+      .from(BUCKET_NAME)
+      .remove([tempPath])
+    if (cleanupError) {
+      console.error('임시 파일 삭제 실패:', cleanupError.message)
+    }
   }
 }

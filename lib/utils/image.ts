@@ -57,23 +57,6 @@ export function getImageDimensions(file: File): Promise<{ width: number; height:
 }
 
 /**
- * UUID로 파일명 생성
- */
-export function generatePhotoFileName(originalName: string): string {
-  const extension = originalName.split('.').pop()
-  const uuid = crypto.randomUUID()
-  return `${uuid}.${extension}`
-}
-
-/**
- * 썸네일 파일명 생성 (항상 WebP)
- */
-export function getThumbnailFileName(originalFileName: string): string {
-  const nameWithoutExtension = originalFileName.split('.').slice(0, -1).join('.')
-  return `${nameWithoutExtension}_thumb.webp`
-}
-
-/**
  * 서버용 MIME 타입 검증
  */
 export function isValidMimeType(mimeType: string): boolean {

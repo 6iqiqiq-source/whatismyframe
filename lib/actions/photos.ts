@@ -15,12 +15,12 @@ export async function getPhotos(): Promise<Photo[]> {
 
   const { data, error } = await supabase
     .from('photos')
-    .select('id, image_url, thumbnail_url, width, height, display_order')
+    .select('id, image_url, thumbnail_url, blur_data_url, width, height, display_order')
     .order('display_order', { ascending: true })
 
+  // 빈 목록을 반환하면 DB 장애가 "사진 없음"으로 보이므로 에러 페이지로 넘긴다
   if (error) {
-    console.error('사진 목록 조회 실패:', error.message)
-    return []
+    throw new Error(`사진 목록 조회 실패: ${error.message}`)
   }
 
   return (data as Photo[]) ?? []

@@ -63,11 +63,18 @@ export function MainImage({
 
   return (
     <div ref={containerRef} className="relative flex-1 w-full select-none flex items-center justify-center bg-background group overflow-hidden">
-      {/* 로딩 스켈레톤 UI */}
+      {/* 로딩 UI: 블러 미리보기가 있으면 표시, 없으면 스켈레톤 */}
       {isLoading && !hasError && (
-        <div className="absolute inset-0 z-0 flex items-center justify-center flex-col gap-4 text-muted-foreground animate-pulse">
-          <ImageIcon className="size-16 opacity-20" />
-        </div>
+        currentPhoto.blur_data_url ? (
+          <div
+            className="absolute inset-0 z-0 bg-contain bg-center bg-no-repeat blur-xl"
+            style={{ backgroundImage: `url(${currentPhoto.blur_data_url})` }}
+          />
+        ) : (
+          <div className="absolute inset-0 z-0 flex items-center justify-center flex-col gap-4 text-muted-foreground animate-pulse">
+            <ImageIcon className="size-16 opacity-20" />
+          </div>
+        )
       )}
 
       {/* 에러 상태 UI */}
@@ -143,21 +150,23 @@ export function MainImage({
       )}
 
       {/* 인접 이미지 프리로드 (숨김) */}
-      <div className="hidden">
+      <div className="relative hidden">
         {nextPreload && (
           <Image
             src={nextPreload.image_url}
             alt=""
-            width={1}
-            height={1}
+            fill
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 85vw, 70vw"
+            loading="eager"
           />
         )}
         {prevPreload && (
           <Image
             src={prevPreload.image_url}
             alt=""
-            width={1}
-            height={1}
+            fill
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 85vw, 70vw"
+            loading="eager"
           />
         )}
       </div>

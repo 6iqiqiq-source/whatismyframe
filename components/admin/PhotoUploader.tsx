@@ -10,7 +10,51 @@ import { useCallback, useRef, useState } from 'react'
 import { Upload, X, CheckCircle, AlertCircle, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { createClient } from '@/lib/supabase/client'
 import { isValidImageType, isValidImageSize } from '@/lib/utils/image'
+
+// API 응답이 JSON이 아닐 때(게이트웨이 오류 등)도 메시지를 잃지 않도록 처리
+async function readErrorMessage(res: Response, fallback: string) {
+  try {
+    const data = await res.json()
+    return data.error || fallback
+  } catch {
+    return fallback
+  }
+}
+
+// 서명 URL 발급 → Storage로 직접 전송 → 서버에서 변환 및 등록
+async function uploadPhoto(file: File) {
+  const urlRes = await fetch('/api/photos/upload-url', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: file.type, size: file.size }),
+  })
+
+  if (!urlRes.ok) {
+    throw new Error(await readErrorMessage(urlRes, '업로드 준비 실패'))
+  }
+
+  const { path, token } = await urlRes.json()
+
+  const { error } = await createClient()
+    .storage.from('photos-bucket')
+    .uploadToSignedUrl(path, token, file, { contentType: file.type })
+
+  if (error) {
+    throw new Error(`파일 전송 실패: ${error.message}`)
+  }
+
+  const res = await fetch('/api/photos/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  })
+
+  if (!res.ok) {
+    throw new Error(await readErrorMessage(res, '업로드 실패'))
+  }
+}
 
 interface UploadItem {
   file: File
@@ -118,18 +162,7 @@ export function PhotoUploader({ onUploadComplete }: PhotoUploaderProps) {
       )
 
       try {
-        const formData = new FormData()
-        formData.append('file', items[idx].file)
-
-        const res = await fetch('/api/photos/upload', {
-          method: 'POST',
-          body: formData,
-        })
-
-        if (!res.ok) {
-          const data = await res.json()
-          throw new Error(data.error || '업로드 실패')
-        }
+        await uploadPhoto(items[idx].file)
 
         setItems((prev) =>
           prev.map((item, i) =>
