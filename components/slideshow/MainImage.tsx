@@ -45,6 +45,12 @@ export function MainImage({
     setIsFading(true)
     setIsLoading(true)
     setHasError(false)
+  }, [currentIndex, displayIndex])
+
+  // 페이드 종료 후 이전 이미지 제거
+  // 위 effect는 displayIndex 변경으로 곧바로 다시 실행되므로 타이머를 따로 관리해야 취소되지 않는다
+  useEffect(() => {
+    if (!isFading) return
 
     const timer = setTimeout(() => {
       setIsFading(false)
@@ -52,7 +58,7 @@ export function MainImage({
     }, TRANSITION_DURATION)
 
     return () => clearTimeout(timer)
-  }, [currentIndex, displayIndex])
+  }, [isFading, displayIndex])
 
   const currentPhoto = photos[displayIndex]
   const prevPhoto = prevDisplayIndex !== null ? photos[prevDisplayIndex] : null
