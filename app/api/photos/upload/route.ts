@@ -6,6 +6,7 @@
  */
 
 import { NextResponse } from 'next/server'
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import type { Photo } from '@/lib/types/photo'
 import { isValidFileSize } from '@/lib/utils/image'
@@ -152,6 +153,9 @@ export async function POST(request: Request) {
         { status: 500 }
       )
     }
+
+    // 메인 페이지 캐시 갱신
+    revalidatePath('/')
 
     return NextResponse.json(photo, { status: 201 })
   } catch (error) {

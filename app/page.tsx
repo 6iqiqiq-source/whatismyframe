@@ -7,6 +7,9 @@
 import { getPhotos } from '@/lib/actions/photos'
 import { Slideshow } from '@/components/slideshow/Slideshow'
 
+// 정적 페이지로 캐시하고 1시간마다 갱신 (업로드/삭제 시에는 즉시 갱신)
+export const revalidate = 3600
+
 export default async function Home() {
   const photos = await getPhotos()
 

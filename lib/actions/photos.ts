@@ -4,14 +4,21 @@
  * 서버 컴포넌트에서 직접 Supabase 조회
  */
 
-import { createClient } from '@/lib/supabase/server'
+import { createClient } from '@supabase/supabase-js'
+import type { Database } from '@/lib/types/database'
 import type { Photo } from '@/lib/types/photo'
 
 /**
  * 공개 사진 목록 조회 (display_order 오름차순)
+ *
+ * 공개 데이터라 쿠키 없는 클라이언트를 사용해 메인 페이지를 정적으로 캐시할 수 있게 한다
  */
 export async function getPhotos(): Promise<Photo[]> {
-  const supabase = await createClient()
+  const supabase = createClient<Database>(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    { auth: { persistSession: false } }
+  )
 
   const { data, error } = await supabase
     .from('photos')
